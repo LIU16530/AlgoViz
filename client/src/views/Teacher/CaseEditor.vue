@@ -637,7 +637,8 @@ onMounted(async () => {
           <div v-else class="space-y-4">
             <div class="flex items-center justify-between text-sm">
               <span class="text-gray-600">
-                当前模板: <span class="font-medium text-gray-900">{{ selectedTemplate.algorithm_name }}</span>
+                当前模板:
+                <span class="font-medium text-gray-900">{{ selectedTemplate.algorithm_name }}</span>
               </span>
               <span
                 :class="
