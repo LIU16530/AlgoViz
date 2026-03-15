@@ -1,0 +1,124 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  user_id        Int      @id @default(autoincrement())
+  username       String   @unique
+  email          String?  @unique
+  password       String
+  role           Int      @default(1)
+  avatar         String?
+  last_login_time DateTime?
+  create_time    DateTime @default(now())
+  update_time    DateTime?
+  is_delete      Int      @default(0)
+
+  codeRecords    UserCodeRecord[]
+  teacherCases   TeacherCase[]
+
+  @@index([role])
+  @@map("sys_user")
+}
+
+model AlgorithmTemplate {
+  template_id    Int      @id @default(autoincrement())
+  algorithm_type Int
+  algorithm_name String
+  algorithm_code String   @unique
+  template_code  String
+  description    String?
+  difficulty     Int      @default(1)
+  create_time    DateTime @default(now())
+  update_time    DateTime?
+  is_delete      Int      @default(0)
+
+  codeRecords    UserCodeRecord[]
+  teacherCases   TeacherCase[]
+
+  @@index([algorithm_type])
+  @@map("algorithm_template")
+}
+
+model UserCodeRecord {
+  record_id    Int      @id @default(autoincrement())
+  user_id      Int
+  template_id  Int
+  user_code    String
+  save_name    String?
+  description  String?
+  is_public    Int      @default(0)
+  like_count   Int      @default(0)
+  create_time  DateTime @default(now())
+  update_time  DateTime?
+  is_delete    Int      @default(0)
+
+  user         User                @relation(fields: [user_id], references: [user_id])
+  template     AlgorithmTemplate   @relation(fields: [template_id], references: [template_id])
+
+  @@index([user_id])
+  @@index([template_id])
+  @@index([is_public])
+  @@map("user_code_record")
+}
+
+model TeacherCase {
+  case_id        Int      @id @default(autoincrement())
+  user_id        Int
+  template_id    Int
+  case_name      String
+  category       String?
+  custom_config  String
+  custom_code    String?
+  teaching_notes String?
+  create_time    DateTime @default(now())
+  update_time    DateTime?
+  is_delete      Int      @default(0)
+
+  user           User                @relation(fields: [user_id], references: [user_id])
+  template       AlgorithmTemplate   @relation(fields: [template_id], references: [template_id])
+  shareLinks     ShareLink[]
+
+  @@index([user_id])
+  @@index([template_id])
+  @@index([category])
+  @@map("teacher_case")
+}
+
+model ShareLink {
+  share_id        Int      @id @default(autoincrement())
+  case_id         Int
+  share_code      String   @unique
+  visit_count     Int      @default(0)
+  last_visit_time DateTime?
+  total_duration  Int      @default(0)
+  create_time     DateTime @default(now())
+  expire_time     DateTime?
+  is_valid        Int      @default(1)
+
+  case            TeacherCase  @relation(fields: [case_id], references: [case_id])
+  visitLogs       VisitLog[]
+
+  @@index([case_id])
+  @@map("share_link")
+}
+
+model VisitLog {
+  log_id      Int      @id @default(autoincrement())
+  share_id    Int
+  ip_address  String?
+  user_agent  String?
+  visit_time  DateTime @default(now())
+  duration    Int?
+
+  share       ShareLink @relation(fields: [share_id], references: [share_id])
+
+  @@index([share_id])
+  @@index([visit_time])
+  @@map("visit_log")
+}
