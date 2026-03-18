@@ -38,6 +38,8 @@ const {
   isPlaying,
   isComplete,
   setSteps,
+  nextStep,
+  prevStep,
   play,
   pause,
   reset,
@@ -47,9 +49,13 @@ const algorithmType = computed(() => selectedTemplate.value?.algorithm_type || 1
 const algorithmCode = computed(() => selectedTemplate.value?.algorithm_code || 'bubble')
 
 const currentCode = computed(() => {
-  if (customCode.value) return customCode.value
   if (!selectedTemplate.value) return ''
-  return selectedTemplate.value.template_code
+  return selectedTemplate.value.template_code || ''
+})
+
+const displayCode = computed(() => {
+  if (customCode.value) return customCode.value
+  return currentCode.value
 })
 
 const comparing = computed(() => currentStep.value?.comparing || [])
@@ -624,10 +630,51 @@ onMounted(async () => {
         </div>
 
         <div class="bg-white rounded-xl shadow-lg p-6">
-          <h3 class="text-lg font-semibold text-gray-900 mb-4">自定义代码（可选）</h3>
+          <h3 class="text-lg font-semibold text-gray-900 mb-4">模板代码</h3>
+          <div v-if="!selectedTemplate" class="text-gray-400 text-center py-8">
+            请先选择算法模板
+          </div>
+          <div v-else class="space-y-4">
+            <div class="flex items-center justify-between text-sm">
+              <span class="text-gray-600">
+                当前模板: <span class="font-medium text-gray-900">{{ selectedTemplate.algorithm_name }}</span>
+              </span>
+              <span
+                :class="
+                  algorithmType === 1
+                    ? 'bg-blue-100 text-blue-700'
+                    : 'bg-green-100 text-green-700'
+                "
+                class="px-2 py-1 rounded-full text-xs"
+              >
+                {{ algorithmType === 1 ? '排序算法' : '树遍历' }}
+              </span>
+            </div>
+            <div class="h-64 border border-gray-200 rounded-lg overflow-hidden">
+              <CodeEditor
+                :model-value="currentCode"
+                language="javascript"
+                :read-only="true"
+                theme="vs-dark"
+              />
+            </div>
+            <p class="text-xs text-gray-500">
+              这是算法模板的标准实现代码，仅供参考。如需修改，请在下方"自定义代码"区域编写。
+            </p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-lg p-6">
+          <h3 class="text-lg font-semibold text-gray-900 mb-4">
+            自定义代码
+            <span class="text-sm font-normal text-gray-500">(可选，覆盖模板代码)</span>
+          </h3>
           <div class="h-64 border border-gray-200 rounded-lg overflow-hidden">
             <CodeEditor v-model="customCode" language="javascript" />
           </div>
+          <p class="mt-2 text-xs text-gray-500">
+            在此编写自定义代码，将覆盖模板代码执行。留空则使用上方模板代码。
+          </p>
         </div>
 
         <div class="bg-white rounded-xl shadow-lg p-6">
@@ -660,32 +707,66 @@ onMounted(async () => {
       <div class="space-y-6">
         <div class="bg-white rounded-xl shadow-lg p-6">
           <h3 class="text-lg font-semibold text-gray-900 mb-4">预览</h3>
-          <div class="h-64 bg-gray-50 rounded-lg">
+          <div class="relative bg-gray-50 rounded-lg" style="height: 280px">
             <canvas ref="canvasRef" class="w-full h-full"></canvas>
           </div>
 
-          <div class="mt-4 flex items-center justify-center gap-3">
+          <div class="mt-4 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="text-sm text-gray-600">进度:</span>
+              <div class="w-32 h-2 bg-gray-200 rounded-full overflow-hidden">
+                <div
+                  class="h-full bg-primary-600 transition-all duration-300"
+                  :style="{
+                    width: `${((currentStepIndex + 1) / steps.length) * 100 || 0}%`,
+                  }"
+                ></div>
+              </div>
+              <span class="text-sm text-gray-600">
+                {{ Math.round(((currentStepIndex + 1) / steps.length) * 100) || 0 }}%
+              </span>
+            </div>
+            <div class="text-sm text-gray-600">
+              步骤: {{ currentStepIndex + 1 }} / {{ steps.length }}
+            </div>
+          </div>
+
+          <div class="mt-4 flex flex-wrap items-center justify-center gap-3">
             <button
               v-if="!isPlaying"
               :disabled="isComplete || steps.length === 0"
-              class="bg-primary-600 text-white px-4 py-2 rounded-lg hover:bg-primary-700 disabled:opacity-50"
+              class="bg-primary-600 text-white px-6 py-2 rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               @click="play"
             >
               播放
             </button>
-            <button v-else class="bg-warning text-white px-4 py-2 rounded-lg" @click="pause">
+            <button
+              v-else
+              class="bg-warning text-white px-6 py-2 rounded-lg hover:opacity-90 transition-opacity"
+              @click="pause"
+            >
               暂停
             </button>
-            <button class="bg-danger text-white px-4 py-2 rounded-lg" @click="reset">重置</button>
-          </div>
-        </div>
-
-        <div class="bg-white rounded-xl shadow-lg p-6">
-          <h3 class="text-lg font-semibold text-gray-900 mb-4">模板代码</h3>
-          <div
-            class="bg-gray-900 rounded-lg p-4 font-mono text-sm text-gray-300 overflow-auto max-h-96"
-          >
-            <pre>{{ currentCode }}</pre>
+            <button
+              :disabled="currentStepIndex <= 0"
+              class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              @click="prevStep"
+            >
+              上一步
+            </button>
+            <button
+              :disabled="isComplete"
+              class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              @click="nextStep"
+            >
+              下一步
+            </button>
+            <button
+              class="bg-danger text-white px-6 py-2 rounded-lg hover:opacity-90 transition-opacity"
+              @click="reset"
+            >
+              重置
+            </button>
           </div>
         </div>
 
