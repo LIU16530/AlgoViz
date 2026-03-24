@@ -261,8 +261,41 @@ const speedOptions = [0.5, 1, 2, 4, 8]
               </div>
               <div class="bg-gray-50 rounded-lg p-4">
                 <div class="text-sm text-gray-500 mb-2">变量状态</div>
-                <pre class="text-sm text-gray-700 overflow-auto">{{
-                  JSON.stringify(currentStep.variables, null, 2)
+                <div v-if="currentStep?.variables" class="space-y-2">
+                  <div
+                    v-for="(value, key) in currentStep.variables"
+                    :key="key"
+                    class="flex items-center gap-2"
+                  >
+                    <span class="text-sm font-medium text-gray-600 w-16">{{ key }}:</span>
+                    <span
+                      v-if="Array.isArray(value)"
+                      class="flex flex-wrap gap-1"
+                    >
+                      <span
+                        v-for="(item, idx) in value"
+                        :key="idx"
+                        class="px-2 py-0.5 rounded text-sm font-mono"
+                        :class="[
+                          comparing.includes(idx) ? 'bg-warning text-white' : '',
+                          swapping.includes(idx) ? 'bg-danger text-white' : '',
+                          sorted.includes(idx) ? 'bg-success text-white' : '',
+                          !comparing.includes(idx) && !swapping.includes(idx) && !sorted.includes(idx) ? 'bg-gray-200 text-gray-700' : ''
+                        ]"
+                      >
+                        {{ item }}
+                      </span>
+                    </span>
+                    <span
+                      v-else
+                      class="px-2 py-0.5 bg-primary-100 text-primary-700 rounded text-sm font-mono"
+                    >
+                      {{ value }}
+                    </span>
+                  </div>
+                </div>
+                <pre v-else class="text-sm text-gray-700 overflow-auto">{{
+                  JSON.stringify(currentStep?.variables, null, 2)
                 }}</pre>
               </div>
             </div>

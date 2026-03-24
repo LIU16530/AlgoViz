@@ -299,15 +299,28 @@ const speedOptions = [0.5, 1, 2, 4, 8]
                 </div>
               </div>
               <div v-if="stack.length > 0" class="bg-gray-50 rounded-lg p-4">
-                <div class="text-sm text-gray-500 mb-2">调用栈</div>
-                <div class="flex flex-wrap gap-2">
-                  <span
-                    v-for="(val, idx) in stack"
+                <div class="text-sm text-gray-500 mb-2">调用栈（栈帧可视化）</div>
+                <div class="space-y-1">
+                  <div
+                    v-for="(val, idx) in [...stack].reverse()"
                     :key="idx"
-                    class="px-2 py-1 bg-primary-100 text-primary-700 rounded text-sm font-mono"
+                    class="flex items-center gap-2 p-2 rounded transition-all duration-300"
+                    :class="idx === 0 ? 'bg-primary-100 border-2 border-primary-400' : 'bg-gray-200'"
                   >
-                    {{ val }}
-                  </span>
+                    <span class="text-xs text-gray-500 w-6">{{ stack.length - idx }}</span>
+                    <span
+                      class="px-3 py-1 rounded text-sm font-mono"
+                      :class="idx === 0 ? 'bg-primary-500 text-white' : 'bg-gray-300 text-gray-700'"
+                    >
+                      {{ val }}()
+                    </span>
+                    <span v-if="idx === 0" class="text-xs text-primary-600 font-medium">
+                      ← 栈顶
+                    </span>
+                  </div>
+                </div>
+                <div class="mt-2 text-xs text-gray-500">
+                  栈深度: {{ stack.length }}
                 </div>
               </div>
             </div>

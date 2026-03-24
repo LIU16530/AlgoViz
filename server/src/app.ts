@@ -7,6 +7,7 @@ import templateRoutes from './routes/templateRoutes'
 import codeRoutes from './routes/codeRoutes'
 import caseRoutes from './routes/caseRoutes'
 import shareRoutes from './routes/shareRoutes'
+import aiRoutes from './routes/aiRoutes'
 import { errorHandler } from './middleware/error'
 
 config()
@@ -43,6 +44,7 @@ app.use('/api/template', templateRoutes)
 app.use('/api/code', codeRoutes)
 app.use('/api/case', caseRoutes)
 app.use('/api/share', shareRoutes)
+app.use('/api/ai', aiRoutes)
 
 app.get('/api/health', (_req, res) => {
   res.json({ code: 200, msg: '服务运行正常', data: { status: 'ok' } })

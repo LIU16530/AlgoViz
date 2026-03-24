@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import {
   getShareList,
   generateShareLink,
@@ -7,29 +7,30 @@ import {
   renewShare,
   getShareStat,
   type ShareLink,
-  type VisitLog,
+  type VisitLog
 } from '@/api/share'
 import { getCaseList, type TeacherCase } from '@/api/case'
 
 const shares = ref<ShareLink[]>([])
 const cases = ref<TeacherCase[]>([])
-const loading = ref(true)
+const loading = ref(false)
 const showGenerateModal = ref(false)
 const showStatModal = ref(false)
 const selectedShare = ref<ShareLink | null>(null)
-const visitLogs = ref<VisitLog[]>([])
 const statLoading = ref(false)
+const visitLogs = ref<VisitLog[]>([])
+const chartData = ref<{ date: string; count: number }[]>([])
 
 const generateForm = ref({
   case_id: 0,
-  expire_time: '',
+  expire_time: ''
 })
 
 const expireOptions = [
   { label: '永久有效', value: '' },
   { label: '7天', value: getExpireDate(7) },
   { label: '30天', value: getExpireDate(30) },
-  { label: '90天', value: getExpireDate(90) },
+  { label: '90天', value: getExpireDate(90) }
 ]
 
 function getExpireDate(days: number): string {
@@ -44,8 +45,6 @@ async function loadShares() {
     const res = await getShareList()
     if (res.code === 200) {
       shares.value = res.data || []
-    } else {
-      console.error('加载分享列表失败:', res.msg)
     }
   } catch (error) {
     console.error('加载分享列表失败:', error)
@@ -59,8 +58,6 @@ async function loadCases() {
     const res = await getCaseList()
     if (res.code === 200) {
       cases.value = res.data || []
-    } else {
-      console.error('加载案例列表失败:', res.msg)
     }
   } catch (error) {
     console.error('加载案例列表失败:', error)
@@ -76,7 +73,7 @@ async function handleGenerate() {
   try {
     const res = await generateShareLink({
       case_id: generateForm.value.case_id,
-      expire_time: generateForm.value.expire_time || undefined,
+      expire_time: generateForm.value.expire_time || undefined
     })
     if (res.code === 200) {
       showGenerateModal.value = false
@@ -142,8 +139,9 @@ async function showStats(share: ShareLink) {
 
   try {
     const res = await getShareStat(share.share_id)
-    if (res.code === 0) {
-      visitLogs.value = res.data.visit_logs
+    if (res.code === 200) {
+      visitLogs.value = res.data.visit_logs || []
+      generateChartData(res.data.visit_logs)
     }
   } catch (error) {
     console.error('获取统计数据失败:', error)
@@ -152,12 +150,30 @@ async function showStats(share: ShareLink) {
   }
 }
 
+function generateChartData(logs: VisitLog[]) {
+  const dailyVisits: Record<string, number> = {}
+  logs.forEach(log => {
+    const date = new Date(log.visit_time).toISOString().split('T')[0]
+    dailyVisits[date] = (dailyVisits[date] || 0) + 1
+  })
+
+  chartData.value = Object.entries(dailyVisits)
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .slice(-14)
+    .map(([date, count]) => ({ date, count }))
+}
+
+const maxCount = computed(() => {
+  return Math.max(...chartData.value.map(d => d.count), 1)
+})
+
 function formatDate(dateStr?: string): string {
   if (!dateStr) return '-'
   return new Date(dateStr).toLocaleString('zh-CN')
 }
 
 function formatDuration(seconds: number): string {
+  if (!seconds) return '0秒'
   if (seconds < 60) return `${seconds}秒`
   if (seconds < 3600) return `${Math.floor(seconds / 60)}分${seconds % 60}秒`
   const hours = Math.floor(seconds / 3600)
@@ -308,7 +324,7 @@ onMounted(() => {
                 class="text-primary-600 hover:text-primary-700"
                 @click="copyLink(share.share_code)"
               >
-                复制链接
+                复制
               </button>
               <button class="text-blue-600 hover:text-blue-700" @click="showStats(share)">
                 统计
@@ -329,6 +345,7 @@ onMounted(() => {
       </table>
     </div>
 
+    <!-- 生成分享链接弹窗 -->
     <div
       v-if="showGenerateModal"
       class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
@@ -341,7 +358,7 @@ onMounted(() => {
             <label class="block text-sm font-medium text-gray-700 mb-1">选择案例</label>
             <select
               v-model="generateForm.case_id"
-              class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              class="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
             >
               <option :value="0">请选择案例</option>
               <option v-for="c in cases" :key="c.case_id" :value="c.case_id">
@@ -354,7 +371,7 @@ onMounted(() => {
             <label class="block text-sm font-medium text-gray-700 mb-1">有效期</label>
             <select
               v-model="generateForm.expire_time"
-              class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              class="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
             >
               <option v-for="opt in expireOptions" :key="opt.value" :value="opt.value">
                 {{ opt.label }}
@@ -363,28 +380,29 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="flex justify-end space-x-3 mt-6">
+        <div class="flex justify-end gap-3 mt-6">
           <button
-            class="px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+            class="px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200"
             @click="showGenerateModal = false"
           >
             取消
           </button>
           <button
-            class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors"
+            class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
             @click="handleGenerate"
           >
-            生成并复制链接
+            生成
           </button>
         </div>
       </div>
     </div>
 
+    <!-- 统计弹窗 -->
     <div
       v-if="showStatModal"
       class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
     >
-      <div class="bg-white rounded-xl shadow-xl w-full max-w-2xl p-6">
+      <div class="bg-white rounded-xl shadow-xl w-full max-w-2xl p-6 max-h-[90vh] overflow-y-auto">
         <div class="flex justify-between items-center mb-4">
           <h3 class="text-lg font-semibold text-gray-900">访问统计</h3>
           <button class="text-gray-400 hover:text-gray-600" @click="showStatModal = false">
@@ -399,23 +417,46 @@ onMounted(() => {
           </button>
         </div>
 
-        <div v-if="selectedShare" class="mb-4 p-4 bg-gray-50 rounded-lg">
+        <div v-if="selectedShare" class="mb-6">
           <div class="grid grid-cols-3 gap-4 text-center">
-            <div>
-              <div class="text-2xl font-bold text-primary-600">{{ selectedShare.visit_count }}</div>
-              <div class="text-sm text-gray-500">总访问次数</div>
+            <div class="bg-blue-50 rounded-lg p-4">
+              <div class="text-3xl font-bold text-blue-600">{{ selectedShare.visit_count }}</div>
+              <div class="text-sm text-gray-500 mt-1">总访问次数</div>
             </div>
-            <div>
-              <div class="text-2xl font-bold text-blue-600">
-                {{ formatDuration(selectedShare.total_duration) }}
+            <div class="bg-green-50 rounded-lg p-4">
+              <div class="text-3xl font-bold text-green-600">
+                {{ formatDuration(selectedShare.total_duration || 0) }}
               </div>
-              <div class="text-sm text-gray-500">总停留时长</div>
+              <div class="text-sm text-gray-500 mt-1">总停留时长</div>
             </div>
-            <div>
-              <div class="text-2xl font-bold text-green-600">
+            <div class="bg-purple-50 rounded-lg p-4">
+              <div class="text-sm font-bold text-purple-600">
                 {{ formatDate(selectedShare.last_visit_time) }}
               </div>
-              <div class="text-sm text-gray-500">最近访问</div>
+              <div class="text-sm text-gray-500 mt-1">最近访问</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 访问趋势图表 -->
+        <div v-if="chartData.length > 0" class="mb-6">
+          <h4 class="text-sm font-medium text-gray-700 mb-3">访问趋势（最近14天）</h4>
+          <div class="bg-gray-50 rounded-lg p-4">
+            <div class="flex items-end justify-between h-32 gap-1">
+              <div
+                v-for="item in chartData"
+                :key="item.date"
+                class="flex-1 flex flex-col items-center"
+              >
+                <div
+                  class="w-full bg-primary-500 rounded-t transition-all duration-300"
+                  :style="{ height: `${(item.count / maxCount) * 100}%`, minHeight: '4px' }"
+                ></div>
+                <div class="text-xs text-gray-500 mt-1 truncate w-full text-center">
+                  {{ item.date.slice(5) }}
+                </div>
+                <div class="text-xs text-gray-400">{{ item.count }}</div>
+              </div>
             </div>
           </div>
         </div>
@@ -428,32 +469,35 @@ onMounted(() => {
           暂无访问记录
         </div>
 
-        <div v-else class="max-h-64 overflow-y-auto">
-          <table class="min-w-full divide-y divide-gray-200">
-            <thead class="bg-gray-50 sticky top-0">
-              <tr>
-                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">访问时间</th>
-                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">停留时长</th>
-                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">IP地址</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-200">
-              <tr v-for="log in visitLogs" :key="log.log_id">
-                <td class="px-4 py-2 text-sm text-gray-900">{{ formatDate(log.visit_time) }}</td>
-                <td class="px-4 py-2 text-sm text-gray-500">
-                  {{ log.duration ? formatDuration(log.duration) : '-' }}
-                </td>
-                <td class="px-4 py-2 text-sm text-gray-500 font-mono">
-                  {{ log.ip_address || '-' }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div v-else>
+          <h4 class="text-sm font-medium text-gray-700 mb-3">访问记录</h4>
+          <div class="max-h-48 overflow-y-auto border border-gray-200 rounded-lg">
+            <table class="min-w-full divide-y divide-gray-200">
+              <thead class="bg-gray-50 sticky top-0">
+                <tr>
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">访问时间</th>
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">停留时长</th>
+                  <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">IP地址</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-200">
+                <tr v-for="log in visitLogs" :key="log.log_id">
+                  <td class="px-4 py-2 text-sm text-gray-900">{{ formatDate(log.visit_time) }}</td>
+                  <td class="px-4 py-2 text-sm text-gray-500">
+                    {{ log.duration ? formatDuration(log.duration) : '-' }}
+                  </td>
+                  <td class="px-4 py-2 text-sm text-gray-500 font-mono">
+                    {{ log.ip_address || '-' }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <div class="flex justify-end mt-4">
           <button
-            class="px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+            class="px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200"
             @click="showStatModal = false"
           >
             关闭

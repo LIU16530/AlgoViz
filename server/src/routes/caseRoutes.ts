@@ -82,6 +82,13 @@ router.post('/save', auth, requireTeacher, async (req: AuthRequest, res) => {
   try {
     const { template_id, case_name, category, custom_config, custom_code, teaching_notes } = req.body
 
+    console.log('保存案例请求:', {
+      userId: req.userId,
+      template_id,
+      case_name,
+      hasConfig: !!custom_config
+    })
+
     if (!template_id || !case_name || !custom_config) {
       return res.status(400).json({
         code: 400,
@@ -108,6 +115,7 @@ router.post('/save', auth, requireTeacher, async (req: AuthRequest, res) => {
       data: { case_id: caseData.case_id }
     })
   } catch (error: any) {
+    console.error('保存案例失败:', error)
     res.status(500).json({
       code: 500,
       msg: error.message || '保存失败',

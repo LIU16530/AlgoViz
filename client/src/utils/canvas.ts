@@ -68,6 +68,7 @@ export class CanvasRenderer {
   clear() {
     const rect = this.canvas.getBoundingClientRect()
     this.ctx.clearRect(0, 0, rect.width, rect.height)
+    this.lastRenderState = null
   }
 
   private requestRender(callback: () => void) {

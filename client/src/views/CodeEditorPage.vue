@@ -13,9 +13,10 @@ import {
 } from '@/utils/treeAlgorithms'
 import { useAlgorithmPlayer } from '@/composables/useAlgorithmPlayer'
 import { sandbox } from '@/utils/sandbox'
-import { getTemplateDetail } from '@/api/template'
+import { getTemplateDetail, getTemplateList } from '@/api/template'
 import { saveCode, getCodeList, deleteCode, type CodeRecord } from '@/api/code'
 import type { TreeNodeData } from '@/types/algorithm'
+import type { AlgorithmTemplate } from '@/api/template'
 
 const route = useRoute()
 
@@ -32,6 +33,7 @@ const savedCodes = ref<CodeRecord[]>([])
 const showSaveDialog = ref(false)
 const saveName = ref('')
 const saveDescription = ref('')
+const templates = ref<AlgorithmTemplate[]>([])
 
 const {
   steps,
@@ -186,9 +188,23 @@ async function handleSaveCode() {
     return
   }
 
+  let templateId = 1
+  
+  if (route.query.template_id) {
+    templateId = Number(route.query.template_id)
+  } else {
+    const matchedTemplate = templates.value.find(t => 
+      t.algorithm_type === algorithmType.value && 
+      t.algorithm_code === algorithm.value
+    )
+    if (matchedTemplate) {
+      templateId = matchedTemplate.template_id
+    }
+  }
+
   try {
     await saveCode({
-      template_id: 1,
+      template_id: templateId,
       user_code: code.value,
       save_name: saveName.value,
       description: saveDescription.value,
@@ -214,6 +230,32 @@ async function loadSavedCodes() {
 
 function loadSavedCode(savedCode: CodeRecord) {
   code.value = savedCode.user_code
+  
+  if (savedCode.template?.algorithm_type) {
+    algorithmType.value = savedCode.template.algorithm_type as 1 | 2
+  }
+  
+  const matchedTemplate = templates.value.find(t => 
+    t.template_id === savedCode.template_id
+  )
+  if (matchedTemplate) {
+    algorithm.value = matchedTemplate.algorithm_code
+  }
+  
+  setSteps([])
+  reset()
+  executionResult.value = ''
+  treeNodes.value = []
+  treeRoot.value = null
+  
+  nextTick(() => {
+    setTimeout(() => {
+      if (algorithmType.value === 2) {
+        buildTreeFromInput()
+      }
+      render()
+    }, 100)
+  })
 }
 
 async function handleDeleteCode(recordId: number) {
@@ -230,20 +272,28 @@ async function handleDeleteCode(recordId: number) {
 function render() {
   if (!renderer) return
 
+  renderer.clear()
+
   if (algorithmType.value === 1) {
-    const stepArray =
-      currentStep.value?.variables?.array ||
-      customInput.value
-        .split(',')
-        .map((s) => parseInt(s.trim()))
-        .filter((n) => !isNaN(n))
+    const inputArray = customInput.value
+      .split(',')
+      .map((s) => parseInt(s.trim()))
+      .filter((n) => !isNaN(n))
+    
+    const stepArray = currentStep.value?.variables?.array || inputArray
+    
     if (stepArray.length > 0) {
       renderer.drawBars(stepArray, comparing.value, swapping.value, sorted.value)
+    } else {
+      const defaultArray = [5, 3, 8, 1, 2, 7, 4, 6]
+      renderer.drawBars(defaultArray, [], [], [])
     }
   } else {
+    if (treeNodes.value.length === 0) {
+      buildTreeFromInput()
+    }
+    
     if (treeNodes.value.length === 0) return
-
-    renderer.clear()
 
     treeNodes.value.forEach((node) => {
       if (node.left) {
@@ -273,23 +323,41 @@ function buildTreeFromInput() {
 }
 
 function updateTreePositions() {
-  if (!canvasRef.value || !treeRoot.value) {
+  if (!canvasRef.value) {
+    treeNodes.value = []
+    return
+  }
+
+  if (!treeRoot.value) {
     treeNodes.value = []
     return
   }
 
   const rect = canvasRef.value.getBoundingClientRect()
+  if (rect.width === 0 || rect.height === 0) {
+    return
+  }
+  
   treeNodes.value = calculateTreePositions(treeRoot.value, rect.width, rect.height)
 }
 
 watch([algorithmType, algorithm], () => {
-  loadTemplate()
-  if (algorithmType.value === 2) {
-    nextTick(() => {
-      buildTreeFromInput()
+  code.value = getDefaultCode()
+  customInput.value = getDefaultInput()
+  setSteps([])
+  reset()
+  executionResult.value = ''
+  treeNodes.value = []
+  treeRoot.value = null
+  
+  nextTick(() => {
+    setTimeout(() => {
+      if (algorithmType.value === 2) {
+        buildTreeFromInput()
+      }
       render()
-    })
-  }
+    }, 100)
+  })
 })
 
 watch(currentStep, () => {
@@ -306,7 +374,17 @@ function handleResize() {
   }
 }
 
+async function loadTemplates() {
+  try {
+    const res = await getTemplateList()
+    templates.value = res.data || []
+  } catch (e) {
+    console.error('加载模板列表失败', e)
+  }
+}
+
 onMounted(() => {
+  loadTemplates()
   loadTemplateFromServer()
   loadTemplate()
   loadSavedCodes()

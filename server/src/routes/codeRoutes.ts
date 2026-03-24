@@ -5,11 +5,95 @@ import { auth, AuthRequest } from '../middleware/auth'
 const router = Router()
 const prisma = new PrismaClient()
 
+router.post('/save', auth, async (req: AuthRequest, res) => {
+  try {
+    const { template_id, user_code, save_name, description, is_public } = req.body
+
+    console.log('保存代码请求:', {
+      userId: req.userId,
+      template_id,
+      user_code_length: user_code?.length
+    })
+
+    if (!req.userId) {
+      return res.status(401).json({
+        code: 401,
+        msg: '用户未登录',
+        data: null
+      })
+    }
+
+    if (!template_id || !user_code) {
+      return res.status(400).json({
+        code: 400,
+        msg: '模板ID和代码内容不能为空',
+        data: null
+      })
+    }
+
+    if (user_code.length > 50000) {
+      return res.status(400).json({
+        code: 400,
+        msg: '代码内容超长',
+        data: null
+      })
+    }
+
+    const template = await prisma.algorithmTemplate.findFirst({
+      where: { template_id: Number(template_id), is_delete: 0 }
+    })
+
+    if (!template) {
+      return res.status(400).json({
+        code: 400,
+        msg: '算法模板不存在',
+        data: null
+      })
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { user_id: req.userId }
+    })
+
+    if (!user) {
+      return res.status(400).json({
+        code: 400,
+        msg: '用户不存在',
+        data: null
+      })
+    }
+
+    const record = await prisma.userCodeRecord.create({
+      data: {
+        user_id: req.userId,
+        template_id: Number(template_id),
+        user_code,
+        save_name: save_name || null,
+        description: description || null,
+        is_public: is_public ? 1 : 0
+      }
+    })
+
+    res.json({
+      code: 200,
+      msg: '保存成功',
+      data: { record_id: record.record_id }
+    })
+  } catch (error: unknown) {
+    console.error('保存代码失败:', error)
+    res.status(500).json({
+      code: 500,
+      msg: error instanceof Error ? error.message : '保存失败',
+      data: null
+    })
+  }
+})
+
 router.get('/list', auth, async (req: AuthRequest, res) => {
   try {
     const { template_id, is_public } = req.query
 
-    const where: any = { user_id: req.userId, is_delete: 0 }
+    const where: Record<string, unknown> = { user_id: req.userId, is_delete: 0 }
     if (template_id) where.template_id = Number(template_id)
     if (is_public !== undefined) where.is_public = Number(is_public)
 
@@ -28,55 +112,10 @@ router.get('/list', auth, async (req: AuthRequest, res) => {
       msg: '获取成功',
       data: records
     })
-  } catch (error: any) {
+  } catch (error: unknown) {
     res.status(500).json({
       code: 500,
-      msg: error.message || '获取失败',
-      data: null
-    })
-  }
-})
-
-router.post('/save', auth, async (req: AuthRequest, res) => {
-  try {
-    const { template_id, user_code, save_name, description, is_public } = req.body
-
-    if (!template_id || !user_code) {
-      return res.status(400).json({
-        code: 400,
-        msg: '缺少必要参数',
-        data: null
-      })
-    }
-
-    if (user_code.length > 50000) {
-      return res.status(400).json({
-        code: 3003,
-        msg: '代码内容超长',
-        data: null
-      })
-    }
-
-    const record = await prisma.userCodeRecord.create({
-      data: {
-        user_id: req.userId!,
-        template_id,
-        user_code,
-        save_name,
-        description,
-        is_public: is_public || 0
-      }
-    })
-
-    res.json({
-      code: 200,
-      msg: '保存成功',
-      data: { record_id: record.record_id }
-    })
-  } catch (error: any) {
-    res.status(500).json({
-      code: 500,
-      msg: error.message || '保存失败',
+      msg: error instanceof Error ? error.message : '获取失败',
       data: null
     })
   }
@@ -92,7 +131,7 @@ router.get('/detail/:id', auth, async (req: AuthRequest, res) => {
 
     if (!record) {
       return res.status(404).json({
-        code: 3002,
+        code: 404,
         msg: '代码记录不存在',
         data: null
       })
@@ -111,10 +150,10 @@ router.get('/detail/:id', auth, async (req: AuthRequest, res) => {
       msg: '获取成功',
       data: record
     })
-  } catch (error: any) {
+  } catch (error: unknown) {
     res.status(500).json({
       code: 500,
-      msg: error.message || '获取失败',
+      msg: error instanceof Error ? error.message : '获取失败',
       data: null
     })
   }
@@ -130,7 +169,7 @@ router.delete('/delete/:id', auth, async (req: AuthRequest, res) => {
 
     if (!record) {
       return res.status(404).json({
-        code: 3002,
+        code: 404,
         msg: '代码记录不存在',
         data: null
       })
@@ -154,10 +193,10 @@ router.delete('/delete/:id', auth, async (req: AuthRequest, res) => {
       msg: '删除成功',
       data: null
     })
-  } catch (error: any) {
+  } catch (error: unknown) {
     res.status(500).json({
       code: 500,
-      msg: error.message || '删除失败',
+      msg: error instanceof Error ? error.message : '删除失败',
       data: null
     })
   }

@@ -3,10 +3,18 @@ import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getTemplateList, type AlgorithmTemplate } from '@/api/template'
 import { getCaseDetail, saveCase, updateCase } from '@/api/case'
+import { generateCodePreview } from '@/api/ai'
 import { sortAlgorithms } from '@/utils/sortAlgorithms'
+import {
+  treeAlgorithms,
+  createBinaryTree,
+  calculateTreePositions,
+  type TreeNode,
+} from '@/utils/treeAlgorithms'
 import CodeEditor from '@/components/CodeEditor.vue'
 import { CanvasRenderer } from '@/utils/canvas'
 import { useAlgorithmPlayer } from '@/composables/useAlgorithmPlayer'
+import type { TreeNodeData } from '@/types/algorithm'
 
 const route = useRoute()
 const router = useRouter()
@@ -22,6 +30,10 @@ const customCode = ref('')
 const teachingNotes = ref('')
 const loading = ref(false)
 const saving = ref(false)
+
+const aiLoading = ref(false)
+const aiPreview = ref('')
+const aiError = ref('')
 
 const templates = ref<AlgorithmTemplate[]>([])
 const selectedTemplate = computed(() =>
@@ -48,19 +60,22 @@ const {
 const algorithmType = computed(() => selectedTemplate.value?.algorithm_type || 1)
 const algorithmCode = computed(() => selectedTemplate.value?.algorithm_code || 'bubble')
 
-const currentCode = computed(() => {
-  if (!selectedTemplate.value) return ''
-  return selectedTemplate.value.template_code || ''
-})
-
-const displayCode = computed(() => {
-  if (customCode.value) return customCode.value
-  return currentCode.value
-})
+const currentCode = computed(() => selectedTemplate.value?.template_code || '')
 
 const comparing = computed(() => currentStep.value?.comparing || [])
 const swapping = computed(() => currentStep.value?.swapping || [])
 const sorted = computed(() => currentStep.value?.sorted || [])
+
+const treeRoot = ref<TreeNode | null>(null)
+const treeNodes = ref<TreeNodeData[]>([])
+const visitedNodes = computed<number[]>(() => {
+  const visited = currentStep.value?.variables?.visited
+  return Array.isArray(visited) ? (visited as number[]) : []
+})
+const currentNode = computed(() => {
+  const visited = visitedNodes.value
+  return visited.length > 0 ? visited[visited.length - 1] : null
+})
 
 const configArray = computed<number[]>({
   get() {
@@ -102,25 +117,6 @@ const configNodes = computed<(number | null)[]>({
   },
 })
 
-function moveArrayItem(index: number, direction: 'up' | 'down' | 'top' | 'bottom') {
-  const arr = [...configArray.value]
-  if (arr.length === 0) return
-
-  if (direction === 'up' && index > 0) {
-    ;[arr[index - 1], arr[index]] = [arr[index], arr[index - 1]]
-  } else if (direction === 'down' && index < arr.length - 1) {
-    ;[arr[index], arr[index + 1]] = [arr[index + 1], arr[index]]
-  } else if (direction === 'top' && index > 0) {
-    const item = arr.splice(index, 1)[0]
-    arr.unshift(item)
-  } else if (direction === 'bottom' && index < arr.length - 1) {
-    const item = arr.splice(index, 1)[0]
-    arr.push(item)
-  }
-
-  configArray.value = arr
-}
-
 function addArrayItem() {
   const newValue = Math.floor(Math.random() * 100) + 1
   configArray.value = [...configArray.value, newValue]
@@ -138,33 +134,21 @@ function updateArrayItem(index: number, value: number) {
   configArray.value = arr
 }
 
-function moveNodeItem(index: number, direction: 'up' | 'down' | 'top' | 'bottom') {
-  const nodes = [...configNodes.value]
-  if (nodes.length === 0) return
-
-  if (direction === 'up' && index > 0) {
-    ;[nodes[index - 1], nodes[index]] = [nodes[index], nodes[index - 1]]
-  } else if (direction === 'down' && index < nodes.length - 1) {
-    ;[nodes[index], nodes[index + 1]] = [nodes[index + 1], nodes[index]]
-  } else if (direction === 'top' && index > 0) {
-    const item = nodes.splice(index, 1)[0]
-    nodes.unshift(item)
-  } else if (direction === 'bottom' && index < nodes.length - 1) {
-    const item = nodes.splice(index, 1)[0]
-    nodes.push(item)
-  }
-
-  configNodes.value = nodes
-}
-
 function addNodeItem() {
-  const newValue = Math.floor(Math.random() * 100) + 1
-  configNodes.value = [...configNodes.value, newValue]
+  const currentNodes = configNodes.value.filter((n): n is number => n !== null)
+  const maxValue = currentNodes.length > 0 ? Math.max(...currentNodes) : 0
+  configNodes.value = [...configNodes.value, maxValue + 1]
 }
 
 function removeNodeItem(index: number) {
   const nodes = [...configNodes.value]
   nodes.splice(index, 1)
+  configNodes.value = nodes
+}
+
+function setNodeNull(index: number) {
+  const nodes = [...configNodes.value]
+  nodes[index] = null
   configNodes.value = nodes
 }
 
@@ -212,19 +196,13 @@ async function loadCase() {
 function initDefaultConfig() {
   if (algorithmType.value === 1) {
     customConfig.value = JSON.stringify(
-      {
-        array: [5, 3, 8, 1, 2, 7, 4, 6],
-        algorithm: algorithmCode.value,
-      },
+      { array: [5, 3, 8, 1, 2, 7, 4, 6], algorithm: algorithmCode.value },
       null,
       2
     )
   } else {
     customConfig.value = JSON.stringify(
-      {
-        nodes: [1, 2, 3, 4, 5, 6, 7],
-        traversal: algorithmCode.value,
-      },
+      { nodes: [1, 2, 3, 4, 5, 6, 7], traversal: algorithmCode.value },
       null,
       2
     )
@@ -234,16 +212,31 @@ function initDefaultConfig() {
 function initPreview() {
   if (!renderer) return
 
+  renderer.clear()
+  setSteps([])
+  reset()
+  treeNodes.value = []
+  treeRoot.value = null
+
   try {
     const config = JSON.parse(customConfig.value)
 
     if (algorithmType.value === 1 && config.array) {
-      const generator =
-        sortAlgorithms[algorithmCode.value as keyof typeof sortAlgorithms]?.generateSteps
+      const generator = sortAlgorithms[algorithmCode.value as keyof typeof sortAlgorithms]?.generateSteps
       if (generator) {
         setSteps(generator(config.array))
         reset()
         renderBars(config.array)
+      }
+    } else if (algorithmType.value === 2 && config.nodes) {
+      treeRoot.value = createBinaryTree(config.nodes)
+      updateTreePositions()
+      
+      const generator = treeAlgorithms[algorithmCode.value as keyof typeof treeAlgorithms]?.generateSteps
+      if (generator && treeRoot.value) {
+        setSteps(generator(treeRoot.value))
+        reset()
+        renderTree()
       }
     }
   } catch (e) {
@@ -253,7 +246,57 @@ function initPreview() {
 
 function renderBars(array: number[]) {
   if (!renderer) return
+  renderer.clear()
   renderer.drawBars(array, comparing.value, swapping.value, sorted.value)
+}
+
+function updateTreePositions() {
+  if (!canvasRef.value || !treeRoot.value) {
+    treeNodes.value = []
+    return
+  }
+  const rect = canvasRef.value.getBoundingClientRect()
+  if (rect.width === 0 || rect.height === 0) return
+  treeNodes.value = calculateTreePositions(treeRoot.value, rect.width, rect.height)
+}
+
+function renderTree() {
+  if (!renderer) return
+  if (treeNodes.value.length === 0) updateTreePositions()
+  if (treeNodes.value.length === 0) return
+
+  renderer.clear()
+  treeNodes.value.forEach((node) => {
+    if (node.left) renderer!.drawLine(node.x, node.y + 24, node.left.x, node.left.y - 24, '#64748b')
+    if (node.right) renderer!.drawLine(node.x, node.y + 24, node.right.x, node.right.y - 24, '#64748b')
+  })
+  treeNodes.value.forEach((node) => {
+    const isVisited = visitedNodes.value.includes(Number(node.value))
+    const isCurrent = currentNode.value === node.value
+    renderer!.drawTreeNode(node.x, node.y, node.value, isVisited, isCurrent)
+  })
+}
+
+async function generateAIPreview() {
+  if (!currentCode.value) return
+
+  aiLoading.value = true
+  aiError.value = ''
+  aiPreview.value = ''
+
+  try {
+    const res = await generateCodePreview(currentCode.value, selectedTemplate.value?.algorithm_name)
+    if (res.code === 200) {
+      aiPreview.value = res.data.preview
+    } else {
+      aiError.value = res.msg || 'AI 分析失败'
+    }
+  } catch (e) {
+    console.error('AI 分析失败:', e)
+    aiError.value = 'AI 服务暂时不可用，请稍后再试'
+  } finally {
+    aiLoading.value = false
+  }
 }
 
 async function handleSave() {
@@ -282,7 +325,6 @@ async function handleSave() {
     } else {
       await saveCase(data)
     }
-
     router.push({ name: 'CaseList' })
   } catch (e) {
     alert('保存失败')
@@ -291,58 +333,61 @@ async function handleSave() {
   }
 }
 
-watch(templateId, () => {
-  if (!isEdit.value) {
+watch(selectedTemplate, async (newTemplate, oldTemplate) => {
+  if (!newTemplate) return
+  
+  const typeChanged = oldTemplate && newTemplate.algorithm_type !== oldTemplate.algorithm_type
+  
+  treeNodes.value = []
+  treeRoot.value = null
+  setSteps([])
+  reset()
+  
+  await nextTick()
+  
+  if (!isEdit.value || typeChanged) {
     initDefaultConfig()
   }
-  nextTick(() => {
-    initPreview()
-  })
+  
+  await nextTick()
+  
+  if (renderer && canvasRef.value) {
+    const rect = canvasRef.value.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0) {
+      initPreview()
+    } else {
+      setTimeout(() => initPreview(), 200)
+    }
+  }
 })
 
 watch([currentStep, customConfig], () => {
   try {
     const config = JSON.parse(customConfig.value)
     if (algorithmType.value === 1 && config.array) {
-      renderBars(config.array)
+      renderBars(currentStep.value?.variables?.array || config.array)
+    } else if (algorithmType.value === 2 && config.nodes) {
+      renderTree()
     }
   } catch {
-    // ignore parse errors
+    // ignore
   }
 })
 
-watch(
-  configArray,
-  () => {
-    nextTick(() => {
-      initPreview()
-    })
-  },
-  { deep: true }
-)
-
-watch(
-  configNodes,
-  () => {
-    nextTick(() => {
-      initPreview()
-    })
-  },
-  { deep: true }
-)
+watch([configArray, configNodes], () => {
+  nextTick(() => initPreview())
+}, { deep: true })
 
 onMounted(async () => {
   await loadTemplates()
-
   if (isEdit.value) {
     await loadCase()
   } else {
     initDefaultConfig()
   }
-
   if (canvasRef.value) {
     renderer = new CanvasRenderer(canvasRef.value)
-    initPreview()
+    nextTick(() => setTimeout(() => initPreview(), 100))
   }
 })
 </script>
@@ -351,9 +396,7 @@ onMounted(async () => {
   <div>
     <div class="flex justify-between items-center mb-6">
       <h2 class="text-2xl font-bold text-gray-900">{{ isEdit ? '编辑案例' : '创建案例' }}</h2>
-      <router-link to="/teacher/cases" class="text-gray-600 hover:text-gray-800">
-        返回列表
-      </router-link>
+      <router-link to="/teacher/cases" class="text-gray-600 hover:text-gray-800">返回列表</router-link>
     </div>
 
     <div v-if="loading" class="text-center py-12">
@@ -425,80 +468,13 @@ onMounted(async () => {
                   class="w-20 border border-gray-300 rounded px-2 py-1 text-center"
                   @input="updateArrayItem(index, Number(($event.target as HTMLInputElement).value))"
                 />
-                <div class="flex gap-1">
-                  <button
-                    :disabled="index === 0"
-                    class="p-1 text-gray-500 hover:text-primary-600 disabled:opacity-30"
-                    title="置顶"
-                    @click="moveArrayItem(index, 'top')"
-                  >
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M5 11l7-7 7 7M5 19l7-7 7 7"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    :disabled="index === 0"
-                    class="p-1 text-gray-500 hover:text-primary-600 disabled:opacity-30"
-                    title="上移"
-                    @click="moveArrayItem(index, 'up')"
-                  >
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M5 15l7-7 7 7"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    :disabled="index === configArray.length - 1"
-                    class="p-1 text-gray-500 hover:text-primary-600 disabled:opacity-30"
-                    title="下移"
-                    @click="moveArrayItem(index, 'down')"
-                  >
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M19 9l-7 7-7-7"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    :disabled="index === configArray.length - 1"
-                    class="p-1 text-gray-500 hover:text-primary-600 disabled:opacity-30"
-                    title="置底"
-                    @click="moveArrayItem(index, 'bottom')"
-                  >
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M19 13l-7 7-7-7M19 5l-7 7-7-7"
-                      />
-                    </svg>
-                  </button>
-                </div>
                 <button
-                  class="ml-auto p-1 text-gray-500 hover:text-red-500"
+                  class="p-1 text-gray-500 hover:text-red-500 ml-auto"
                   title="删除"
                   @click="removeArrayItem(index)"
                 >
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M6 18L18 6M6 6l12 12"
-                    />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                   </svg>
                 </button>
               </div>
@@ -527,89 +503,24 @@ onMounted(async () => {
                   type="number"
                   placeholder="null"
                   class="w-20 border border-gray-300 rounded px-2 py-1 text-center"
-                  @input="
-                    updateNodeItem(
-                      index,
-                      ($event.target as HTMLInputElement).value
-                        ? Number(($event.target as HTMLInputElement).value)
-                        : null
-                    )
-                  "
+                  @input="updateNodeItem(index, ($event.target as HTMLInputElement).value ? Number(($event.target as HTMLInputElement).value) : null)"
                 />
-                <div class="flex gap-1">
-                  <button
-                    :disabled="index === 0"
-                    class="p-1 text-gray-500 hover:text-primary-600 disabled:opacity-30"
-                    title="置顶"
-                    @click="moveNodeItem(index, 'top')"
-                  >
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M5 11l7-7 7 7M5 19l7-7 7 7"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    :disabled="index === 0"
-                    class="p-1 text-gray-500 hover:text-primary-600 disabled:opacity-30"
-                    title="上移"
-                    @click="moveNodeItem(index, 'up')"
-                  >
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M5 15l7-7 7 7"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    :disabled="index === configNodes.length - 1"
-                    class="p-1 text-gray-500 hover:text-primary-600 disabled:opacity-30"
-                    title="下移"
-                    @click="moveNodeItem(index, 'down')"
-                  >
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M19 9l-7 7-7-7"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    :disabled="index === configNodes.length - 1"
-                    class="p-1 text-gray-500 hover:text-primary-600 disabled:opacity-30"
-                    title="置底"
-                    @click="moveNodeItem(index, 'bottom')"
-                  >
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M19 13l-7 7-7-7M19 5l-7 7-7-7"
-                      />
-                    </svg>
-                  </button>
-                </div>
                 <button
-                  class="ml-auto p-1 text-gray-500 hover:text-red-500"
+                  class="p-1 text-gray-500 hover:text-amber-500"
+                  title="置空（保持树结构）"
+                  @click="setNodeNull(index)"
+                >
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+                  </svg>
+                </button>
+                <button
+                  class="p-1 text-gray-500 hover:text-red-500"
                   title="删除"
                   @click="removeNodeItem(index)"
                 >
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M6 18L18 6M6 6l12 12"
-                    />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                   </svg>
                 </button>
               </div>
@@ -619,14 +530,12 @@ onMounted(async () => {
 
         <div class="bg-white rounded-xl shadow-lg p-6">
           <h3 class="text-lg font-semibold text-gray-900 mb-4">自定义配置（JSON）</h3>
-          <div>
-            <textarea
-              v-model="customConfig"
-              rows="6"
-              class="w-full border border-gray-300 rounded-lg px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-              placeholder='{"array": [5, 3, 8, 1, 2]}'
-            ></textarea>
-          </div>
+          <textarea
+            v-model="customConfig"
+            rows="6"
+            class="w-full border border-gray-300 rounded-lg px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+            placeholder='{"array": [5, 3, 8, 1, 2]}'
+          ></textarea>
         </div>
 
         <div class="bg-white rounded-xl shadow-lg p-6">
@@ -637,31 +546,44 @@ onMounted(async () => {
           <div v-else class="space-y-4">
             <div class="flex items-center justify-between text-sm">
               <span class="text-gray-600">
-                当前模板:
-                <span class="font-medium text-gray-900">{{ selectedTemplate.algorithm_name }}</span>
+                当前模板: <span class="font-medium text-gray-900">{{ selectedTemplate.algorithm_name }}</span>
               </span>
               <span
-                :class="
-                  algorithmType === 1
-                    ? 'bg-blue-100 text-blue-700'
-                    : 'bg-green-100 text-green-700'
-                "
+                :class="algorithmType === 1 ? 'bg-blue-100 text-blue-700' : 'bg-green-100 text-green-700'"
                 class="px-2 py-1 rounded-full text-xs"
               >
                 {{ algorithmType === 1 ? '排序算法' : '树遍历' }}
               </span>
             </div>
             <div class="h-64 border border-gray-200 rounded-lg overflow-hidden">
-              <CodeEditor
-                :model-value="currentCode"
-                language="javascript"
-                :read-only="true"
-                theme="vs-dark"
-              />
+              <CodeEditor :model-value="currentCode" language="javascript" :read-only="true" theme="vs-dark" />
             </div>
-            <p class="text-xs text-gray-500">
-              这是算法模板的标准实现代码，仅供参考。如需修改，请在下方"自定义代码"区域编写。
-            </p>
+            <div class="flex items-center gap-2">
+              <button
+                :disabled="aiLoading || !currentCode"
+                class="text-sm bg-purple-100 text-purple-700 px-4 py-2 rounded-lg hover:bg-purple-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                @click="generateAIPreview"
+              >
+                <svg v-if="aiLoading" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+                </svg>
+                {{ aiLoading ? 'AI 分析中...' : 'AI 分析代码' }}
+              </button>
+              <span v-if="aiError" class="text-sm text-red-500">{{ aiError }}</span>
+            </div>
+            <div v-if="aiPreview" class="bg-gradient-to-r from-purple-50 to-blue-50 rounded-lg p-4 border border-purple-200">
+              <div class="flex items-center gap-2 mb-2">
+                <svg class="w-5 h-5 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+                </svg>
+                <span class="font-medium text-purple-700">AI 代码分析</span>
+              </div>
+              <div class="text-sm text-gray-700 whitespace-pre-wrap">{{ aiPreview }}</div>
+            </div>
           </div>
         </div>
 
@@ -673,9 +595,6 @@ onMounted(async () => {
           <div class="h-64 border border-gray-200 rounded-lg overflow-hidden">
             <CodeEditor v-model="customCode" language="javascript" />
           </div>
-          <p class="mt-2 text-xs text-gray-500">
-            在此编写自定义代码，将覆盖模板代码执行。留空则使用上方模板代码。
-          </p>
         </div>
 
         <div class="bg-white rounded-xl shadow-lg p-6">
@@ -689,10 +608,7 @@ onMounted(async () => {
         </div>
 
         <div class="flex justify-end gap-4">
-          <router-link
-            to="/teacher/cases"
-            class="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50"
-          >
+          <router-link to="/teacher/cases" class="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">
             取消
           </router-link>
           <button
@@ -718,54 +634,43 @@ onMounted(async () => {
               <div class="w-32 h-2 bg-gray-200 rounded-full overflow-hidden">
                 <div
                   class="h-full bg-primary-600 transition-all duration-300"
-                  :style="{
-                    width: `${((currentStepIndex + 1) / steps.length) * 100 || 0}%`,
-                  }"
+                  :style="{ width: `${((currentStepIndex + 1) / steps.length) * 100 || 0}%` }"
                 ></div>
               </div>
               <span class="text-sm text-gray-600">
                 {{ Math.round(((currentStepIndex + 1) / steps.length) * 100) || 0 }}%
               </span>
             </div>
-            <div class="text-sm text-gray-600">
-              步骤: {{ currentStepIndex + 1 }} / {{ steps.length }}
-            </div>
+            <div class="text-sm text-gray-600">步骤: {{ currentStepIndex + 1 }} / {{ steps.length }}</div>
           </div>
 
           <div class="mt-4 flex flex-wrap items-center justify-center gap-3">
             <button
               v-if="!isPlaying"
               :disabled="isComplete || steps.length === 0"
-              class="bg-primary-600 text-white px-6 py-2 rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              class="bg-primary-600 text-white px-6 py-2 rounded-lg hover:bg-primary-700 disabled:opacity-50"
               @click="play"
             >
               播放
             </button>
-            <button
-              v-else
-              class="bg-warning text-white px-6 py-2 rounded-lg hover:opacity-90 transition-opacity"
-              @click="pause"
-            >
+            <button v-else class="bg-warning text-white px-6 py-2 rounded-lg hover:opacity-90" @click="pause">
               暂停
             </button>
             <button
               :disabled="currentStepIndex <= 0"
-              class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 disabled:opacity-50"
               @click="prevStep"
             >
               上一步
             </button>
             <button
               :disabled="isComplete"
-              class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 disabled:opacity-50"
               @click="nextStep"
             >
               下一步
             </button>
-            <button
-              class="bg-danger text-white px-6 py-2 rounded-lg hover:opacity-90 transition-opacity"
-              @click="reset"
-            >
+            <button class="bg-danger text-white px-6 py-2 rounded-lg hover:opacity-90" @click="reset">
               重置
             </button>
           </div>
@@ -776,9 +681,6 @@ onMounted(async () => {
           <div class="bg-gray-50 rounded-lg p-4">
             <div class="text-sm text-gray-500">操作</div>
             <div class="text-gray-900">{{ currentStep.message }}</div>
-          </div>
-          <div class="mt-3 text-sm text-gray-600">
-            步骤: {{ currentStepIndex + 1 }} / {{ steps.length }}
           </div>
         </div>
       </div>
