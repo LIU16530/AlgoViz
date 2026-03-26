@@ -7,11 +7,11 @@ nixpkgs = ["nodejs_20"]
 
 [phases.install]
 phase = "install"
-npm install
+npm install --ignore-scripts
 npx prisma generate
 
 [phases.build]
 phase = "build"
 
 [start]
-cmd = "npm start"
+cmd = "npx tsx src/index.ts"
