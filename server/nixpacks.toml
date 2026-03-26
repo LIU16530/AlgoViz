@@ -1,0 +1,17 @@
+[nixpacks]
+name = "algoviz-api"
+version = "1.0.0"
+
+[phases.setup]
+nixpkgs = ["nodejs_20"]
+
+[phases.install]
+phase = "install"
+npm install
+npx prisma generate
+
+[phases.build]
+phase = "build"
+
+[start]
+cmd = "npm start"
